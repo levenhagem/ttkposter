@@ -49,6 +49,8 @@ function importSharedPhrase(){
     return;
   }
   layer.txt=phrase;
+  layer.font="Advercase";
+  layer.weight="400";
   sync();
   draw();
   status.textContent='Frase importada. Você pode editar o conteúdo.';
