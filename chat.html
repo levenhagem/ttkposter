@@ -43,4 +43,22 @@ $('resolution').onchange=()=>{if(active)return;c.width=+val('resolution');c.heig
 "Atendimento ao cliente":["Cliente|A: Quero devolver meu bolo\nB: Qual o problema?\nA: Acabou\nB: Vc comeu?\nA: Sim mas queria mais\nB: Pode comprar outro\nA: Quero garantia\nB: Garantia contra fome não temos\nA: Vou avaliar com uma estrela\nB: Pelo menos sobrou uma"],
 "Família":["Tia|A: Empresta seu cartão?\nB: Pra quê?\nA: Uma lembrancinha\nB: Quanto?\nA: 2400\nB: Lembrancinha de quê?\nA: Da minha viagem\nB: Tia eu nem vou\nA: Por isso é lembrança"],
 "Trabalho":["Chefe|A: Pode trabalhar domingo?\nB: Tenho compromisso\nA: Qual?\nB: Descansar\nA: Isso não é compromisso\nB: Então pode me pagar domingo?\nA: Não estava no orçamento\nB: Meu descanso também não"]};$('storyGenerate').onclick=()=>{if(active)return;let list=stories[val('storyKind')],item=list[Math.floor(Math.random()*list.length)],i=item.indexOf('|');$('name').value=item.slice(0,i);$('script').value=item.slice(i+1);timeCache=null;draw()};
+
+// Import a shared story from ChatGPT using the URL fragment.
+(function importSharedStory(){
+  const params=new URLSearchParams(location.hash.slice(1));
+  const story=params.get('story');
+  if(!story)return;
+  const lines=story.split(/\r?\n/).filter(l=>l.trim());
+  const names=[...new Set(lines.map(l=>l.match(/^([^:]+):\s*\S/)?.[1].trim()).filter(Boolean))];
+  if(story.length>30000||lines.length<2||names.length!==2||lines.some(l=>!/^([^:]+):\s*\S/.test(l))){$('status').textContent='Link de história inválido.';return;}
+  $('name').value=names[0];
+  $('script').value=story;
+  const duration=Number(params.get('duration'))||75;
+  $('duration').value=Math.max(60,Math.min(90,duration));
+  timeCache=null;
+  draw();
+  $('status').textContent='História importada. Pronta para editar.';
+  history.replaceState(null,'',location.pathname+location.search);
+})();
 </script></html>
