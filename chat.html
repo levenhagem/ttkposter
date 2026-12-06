@@ -61,7 +61,7 @@ $('resolution').onchange=()=>{if(active)return;c.width=+val('resolution');c.heig
   $('priorBubble').checked=params.get('prior')==='1';
   $('script').value=story;
   const duration=Number(params.get('duration'))||75;
-  $('duration').value=Math.max(60,Math.min(90,duration));
+  $('duration').value=Math.max(5,Math.min(180,duration));
   timeCache=null;
   draw();
   $('status').textContent='História importada. Pronta para editar.';
