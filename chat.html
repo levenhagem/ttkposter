@@ -11,10 +11,10 @@ function progress(n){$('exportProgress').hidden=false;$('progressRing').style.se
 function exportName(ext){let clean=x=>x.replace(/\(eu\)/gi,'').replace(/[\\/:*?"<>|]/g,'').trim();return [clean(val('selfName'))||'Protagonista',clean(val('name'))||'Contato',clean(val('keyword'))||'história'].join(' - ')+'.'+ext}
 function missingImages(){return parseMessages().some(m=>/^\[(?:IMG|imagem[^\]]*)\]/i.test(m.t)&&!chatImages.has(m.t.match(/^\[[^\]]+\]/)[0]))}
 function parseMessages(){let names=[];return val('script').split(/\r?\n/).filter(x=>x.trim()).map(x=>{let i=x.indexOf(':'),who=i<0?'A':x.slice(0,i).trim(),t=i<0?x:x.slice(i+1).trim();if(!names.includes(who))names.push(who);return {t,right:who==='B'||(who!=='A'&&names.indexOf(who)%2===1)}})}
-let timeCache=null;
+let timeCache=null, sharedTimeGaps=null;
 const randInt=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
 const hhmm=n=>String(Math.floor(n/60)%24).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
-function timeline(){let key=val('script');if(timeCache&&timeCache.key===key)return timeCache;let ms=parseMessages(),gaps=ms.map((m,i)=>{if(!i)return 0;let same=m.right===ms[i-1].right,p=Math.random();if(same)return p<0.95?0:1;let long=m.t.length>100;return p<(long?0.45:0.70)?0:p<(long?0.85:0.97)?1:2}),span=gaps.reduce((a,b)=>a+b,0);while(span>600){for(let i=1;i<gaps.length&&span>600;i++)if(gaps[i]){gaps[i]--;span--}}let t=randInt(540,1140-span),lastReceived=null;ms=ms.map((m,i)=>{t+=gaps[i];if(!m.right)lastReceived=t;return {...m,time:hhmm(t)}});let seen=lastReceived===null?null:lastReceived+randInt(12,18);$('clock').value=hhmm(t+randInt(21,35));$('battery').value=randInt(22,91);return timeCache={key,ms,seen}}
+function timeline(){let key=val('script');if(timeCache&&timeCache.key===key)return timeCache;let ms=parseMessages(),gaps=ms.map((m,i)=>{if(!i)return 0;let same=m.right===ms[i-1].right,p=Math.random();if(same)return p<0.95?0:1;let long=m.t.length>100;return p<(long?0.45:0.70)?0:p<(long?0.85:0.97)?1:2}),span=0;if(sharedTimeGaps&&sharedTimeGaps.story===key&&sharedTimeGaps.gaps.length===ms.length)gaps=sharedTimeGaps.gaps.slice();span=gaps.reduce((a,b)=>a+b,0);while(span>600){for(let i=1;i<gaps.length&&span>600;i++)if(gaps[i]){gaps[i]--;span--}}let t=randInt(540,1140-span),lastReceived=null;ms=ms.map((m,i)=>{t+=gaps[i];if(!m.right)lastReceived=t;return {...m,time:hhmm(t)}});let seen=lastReceived===null?null:lastReceived+randInt(12,18);$('clock').value=hhmm(t+randInt(21,35));$('battery').value=randInt(22,91);return timeCache={key,ms,seen}}
 function messages(){return timeline().ms}
 function wrap(t,max){let out=[],line='';for(let w of t.split(/\s+/)){if(g.measureText(line+' '+w).width>max&&line){out.push(line);line=''}while(g.measureText(w).width>max){let n=1;while(n<w.length&&g.measureText(w.slice(0,n+1)).width<=max)n++;out.push(w.slice(0,n));w=w.slice(n)}line+=(line?' ':'')+w}out.push(line);return out}
 function rect(x,y,w,h,r,color){g.fillStyle=color;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
@@ -60,6 +60,8 @@ $('resolution').onchange=()=>{if(active)return;c.width=+val('resolution');c.heig
   $('name').value=names[0];
   $('priorBubble').checked=params.get('prior')==='1';
   $('script').value=story;
+  const rawGaps=params.get('gaps');
+  if(rawGaps&&/^\d+(,\d+)*$/.test(rawGaps)){const gaps=rawGaps.split(',').map(Number);if(gaps.length===lines.length&&gaps[0]===0&&gaps.every(n=>n<=60)&&gaps.reduce((a,b)=>a+b,0)<=600)sharedTimeGaps={story,gaps};}
   const duration=Number(params.get('duration'))||75;
   $('duration').value=Math.max(5,Math.min(180,duration));
   timeCache=null;
