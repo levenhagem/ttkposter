@@ -1,0 +1,171 @@
+'use strict';
+const hub=$('hub'),view=$('view3'),uid=()=>crypto.randomUUID(),cats='Humor absurdo|Relacionamentos|Indignação|Fofocas e segredos|Família|Dinheiro e dívidas|Emocionantes|Mistérios|Dilemas morais|Trabalho|Vizinhos|Casamentos|Escola|Idosos e tecnologia|Animais|Constrangimentos|Manipulação|Segredos do passado|Sobrenatural|Vinganças|Redes sociais|Golpes|Plantões|Coincidências|Datas comemorativas'.split('|')
+function el(p,type,t=''){let n=document.createElement(type);n.textContent=t;p.append(n);return n}
+function btn(p,t,f){let b=el(p,'button',t);b.onclick=async()=>{if(active||batchRunning)return;try{await f()}catch(e){alert(e.message)}};return b}
+function select(p,opts,v){let s=el(p,'select');for(let o of opts)s.add(new Option(o,o));s.value=v||opts[0];return s}
+function input(p,ph,v='',type='text'){let n=el(p,'input');n.type=type;n.placeholder=n.title=ph;n.value=v;return n}
+const guide=el($('phoneWrap'),'div');guide.id='safeLayer';guide.hidden=true;$('safe').onchange=()=>guide.hidden=!$('safe').checked
+for(let t of ['IMPACTO','PAUSA=0.8','RAPIDO','LENTO','RESPOSTA=1','APAGADA','REACAO=😂','AUDIO=0:14','LIGACAO=Chamada de vídeo perdida','DIA=Ontem','HORA=14:05','STATUS=digitando…','EVENTO'])$('marks').add(new Option('['+t+']'))
+$('insertMark').onclick=()=>{let s=$('script');s.setRangeText(val('marks'),s.selectionStart,s.selectionEnd,'end');s.focus();draw();schedule()}
+$('closeHub').onclick=()=>hub.close()
+const db=new Promise((ok,no)=>{let q=indexedDB.open('chat-producoes-v3',1);q.onupgradeneeded=()=>q.result.createObjectStore('data');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)})
+async function io(key,v){let d=await db;return new Promise((ok,no)=>{let tx=d.transaction('data',v===undefined?'readonly':'readwrite'),s=tx.objectStore('data'),q=v===undefined?s.get(key):v===null?s.delete(key):s.put(v,key);tx.oncomplete=()=>ok(q.result);tx.onabort=()=>no(tx.error)})}
+const encoded=new WeakMap()
+function encode(im){if(!im)return null;if(!encoded.has(im)){let cv=document.createElement('canvas'),z=Math.min(1,1920/Math.max(im.width,im.height));cv.width=im.width*z;cv.height=im.height*z;cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);encoded.set(im,cv.toDataURL('image/webp',.95))}return encoded.get(im)}
+async function decode(src){if(!src)return null;let im=new Image();im.src=src;await im.decode();encoded.set(im,src);return im}
+let library=[],bank=[],current={id:uid()},timer,ready=false,queue=[],last=''
+function readCurrent(){
+ if(batchIndex>=0){batchSave();return batchItems[batchIndex]}
+ let x=current;Object.assign(x,{story:val('script'),name:val('name'),duration:+val('duration'),speed:+val('speed'),self:val('selfName'),keyword:val('keyword'),prior:+$('priorBubble').checked,avatar,requireAvatar:$('requireAvatar').checked,gaps:sharedTimeGaps?.story===val('script')?sharedTimeGaps.gaps:null});saveExtras(x);return x
+}
+function pack(x){
+ x.id||=uid();let obj={...x,avatar:encode(x.avatar),pics:(x.pics||[]).map(([k,v])=>[k,encode(v)])}
+ let old=library.find(a=>a.id===x.id)
+ if(old&&['story','avatar','duration','speed','presence','theme','prior','layout','name','pics'].some(k=>JSON.stringify(old[k])!==JSON.stringify(obj[k])))obj.done=x.done=false
+ return {...obj,updated:Date.now()}
+}
+async function unpack(x){return {...x,avatar:await decode(x.avatar),pics:await Promise.all((x.pics||[]).map(async([k,v])=>[k,await decode(v)]))}}
+async function persist(){
+ if(!ready)return
+ let x=readCurrent(),items=batchIndex>=0?batchItems:[x]
+ for(let a of items){let obj=pack(a),i=library.findIndex(z=>z.id===a.id);if(i<0)library.push(obj);else library[i]=obj}
+ if(batchIndex>=0)queue=items.map(a=>a.id)
+ await io('studio',{library,bank,queue});$('saved').textContent='Salvo neste navegador · '+library.length+' projetos'
+}
+function schedule(){if(!ready||active||batchRunning)return;clearTimeout(timer);timer=setTimeout(()=>persist().catch(e=>$('saved').textContent='Falha ao salvar · '+e.message),450)}
+document.addEventListener('input',e=>{if(!hub.contains(e.target))schedule()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!active)persist()})
+setInterval(()=>{if(!ready||active||batchRunning)return;let key=val('script')+avatar?.src+chatImages.size+val('name');if(key!==last){last=key;schedule()}},1200)
+async function openItems(items,isQueue=false){
+ if(!items.length)return
+ await persist();batchItems=await Promise.all(items.map(unpack));batchLoad(0);$('batchPanel').hidden=!isQueue
+ if(!isQueue){current=batchItems[0];batchItems=[];batchIndex=-1}else batchRender()
+ $('report').textContent='';hub.close();schedule()
+}
+window.manageRow=(row,x,i)=>{
+ btn(row,'Duplicar',()=>{batchSave();batchItems.splice(i+1,0,{...x,id:uid(),title:x.title+' (cópia)',done:false,metrics:null});if(batchIndex>i)batchIndex++;batchRender();schedule()})
+ btn(row,'Retirar',()=>{batchSave();if(batchItems.length===1){current=x;batchIndex=-1;batchItems=[];queue=[];$('batchPanel').hidden=true}else{batchItems.splice(i,1);batchLoad(Math.max(0,batchIndex-(i<=batchIndex?1:0)))}batchRender();schedule()})
+ if(x.done)btn(row,'Refazer',()=>{x.done=false;batchRender();schedule()})
+}
+function normalized(s){return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/^[^:\n]+:|\[.*?\]/gm,'').match(/[a-z0-9]{3,}/g)||[]}
+function similar(x){
+ let a=new Set(normalized(x.story));return library.filter(y=>{if(y.id===x.id)return false;let b=new Set(normalized(y.story));return [...a].filter(w=>b.has(w)).length/Math.max(1,a.size,b.size)>.68||x.story===y.story})
+}
+function inspect(x){
+ let lines=x.story.split(/\n/).filter(l=>l.trim()),t=x.duration/x.speed,w=[],bad=[],prev=-1
+ if(lines.some(l=>!/^([^:]+):\s*\S/.test(l))||new Set(lines.map(l=>l.split(':')[0])).size<2)bad.push('Confira remetentes e mensagens')
+ if(x.requireAvatar&&!x.avatar)bad.push('Falta foto do contato')
+ if(t<60||t>90)w.push('Duração fora de 60–90 s')
+ if(normalized(x.story).length/t>3.5)w.push('Leitura acelerada')
+ if(lines.some(l=>l.length>230||/\S{30}/.test(l)))w.push('Balão longo ou palavra com risco de corte')
+ if(lines.at(-1)?.length>115)w.push('Confira o fim na guia TikTok')
+ for(let l of lines){if(l.includes('[DIA'))prev=-1;let h=l.match(/\[HORA=([^\]]+)/)?.[1];if(h){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(h)||h<prev)bad.push('Horário inválido ou fora de ordem');prev=h}}
+ let sim=similar(x);if(sim.length)w.push('Semelhante a '+sim.slice(0,2).map(y=>y.title).join(', '))
+ let hook=lines.slice(0,5).join(' '),score=[hook.length>60&&hook.length<290?20:10,/[?!]/.test(hook)?18:9,Math.min(20,Math.round(new Set(normalized(x.story)).size/4)),/mas |só que|descobri|menti|verdade|afinal/i.test(x.story)?18:8,lines.length>10&&lines.at(-1).length<78?19:8]
+ return {bad:[...new Set(bad)],w,report:'Estimativa editorial '+Math.max(0,score.reduce((a,b)=>a+b)-sim.length*8)+'/100 · '+t.toFixed(1)+' s\nAbertura / curiosidade / variedade / virada / final (até 20)\n'+score.join('  ·  ')+'\n'+[...new Set([...bad,...w])].join('\n')}
+}
+$('audit').onclick=()=>$('report').textContent=inspect(readCurrent()).report
+function auditBatch(){let errors=[],warn=[];for(let x of batchItems){let {bad,w}=inspect(x);if(bad.length)errors.push(x.title+' — '+bad.join(', '));if(w.length)warn.push(x.title+' — '+w.join(', '))}
+ if(errors.length){$('batchStatus').textContent=errors.join(' • ');return false}
+ return !warn.length||confirm(warn.join('\n')+'\nContinuar mesmo assim?')}
+async function keepVideo(blob){let x=batchItems[batchIndex];x.id||=uid();await io('mp4-'+x.id,blob)}
+async function downloadZip(){
+ const table=Array.from({length:256},(_,v)=>{for(let i=0;i<8;i++)v=(v>>>1)^((v&1)?0xedb88320:0);return v})
+ let files=[],dir=[],pos=0,ds=0,n=0
+ for(let x of batchItems){if(!x.done)continue;let blob=await io('mp4-'+x.id);if(!blob)throw Error('Use Refazer para incluir '+x.title+' no ZIP')
+ let crc=-1;for(let b of new Uint8Array(await blob.arrayBuffer()))crc=table[(crc^b)&255]^(crc>>>8)
+ let name=new TextEncoder().encode((++n)+'-'+x.title.replace(/[^a-z0-9À-ÿ _-]/gi,'').slice(0,100)+'.mp4'),h=new DataView(new ArrayBuffer(30)),d=new DataView(new ArrayBuffer(46))
+ h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,2048,true);h.setUint16(12,33,true);h.setUint32(14,~crc,true);h.setUint32(18,blob.size,true);h.setUint32(22,blob.size,true);h.setUint16(26,name.length,true)
+ d.setUint32(0,0x02014b50,true);d.setUint16(4,20,true);new Uint8Array(d.buffer).set(new Uint8Array(h.buffer,4),6);d.setUint32(42,pos,true)
+ files.push(h,name,blob);dir.push(d,name);pos+=30+name.length+blob.size;ds+=46+name.length
+ if(pos+ds>=4294967295)throw Error('Divida o lote em ZIPs menores que 4 GB')
+ }
+ let end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);for(let i of [8,10])end.setUint16(i,n,true);end.setUint32(12,ds,true);end.setUint32(16,pos,true)
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([...files,...dir,end],{type:'application/zip'}));a.download='Chat-Studio.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+function libraryView(){
+ view.replaceChildren();let chosen=new Set(),search=input(view,'Buscar título ou data'),filter=select(view,['Todos','Favoritos','Exportados','Pendentes','Publicados',...cats]),sort=select(view,['Recentes','Duração','Visualizações','Retenção'])
+ btn(view,'Montar lote',()=>openItems(library.filter(x=>chosen.has(x.id)),true))
+ btn(view,'Retomar fila ('+queue.length+')',()=>openItems(queue.map(k=>library.find(x=>x.id===k)).filter(Boolean),true))
+ btn(view,'Novo projeto',()=>openItems([{id:uid(),name:'Contato',story:'A: \nB: ',title:'',speed:1.65,duration:132,prior:1,requireAvatar:true,self:'',keyword:''}]))
+ let list=el(view,'div')
+ function show(){
+ list.replaceChildren()
+ let f=filter.value,rank=x=>[x.updated,x.duration/x.speed,x.metrics?.views||0,x.metrics?.ret||0][sort.selectedIndex]
+ for(let x of [...library].sort((a,b)=>rank(b)-rank(a))){
+ let date=new Date(x.updated).toLocaleDateString('pt-BR')
+ if(!(x.title+' '+date).toLowerCase().includes(search.value.toLowerCase())||!(f==='Todos'||f===x.cat||f==='Favoritos'&&x.star||f==='Exportados'&&x.done||f==='Pendentes'&&!x.done||f==='Publicados'&&x.metrics))continue
+ let row=el(list,'article'),check=input(row,'Incluir no lote','','checkbox');check.style.width='auto';check.checked=chosen.has(x.id);check.onchange=()=>check.checked?chosen.add(x.id):chosen.delete(x.id)
+ el(row,'b',x.title+' · '+Math.round(x.duration/x.speed)+' s');el(row,'small','  '+date+' · '+(x.done?'Exportado':'Pendente')+'\n')
+ let category=select(row,['Categoria',...cats],x.cat);category.onchange=()=>{x.cat=category.value;sync(x)}
+ btn(row,x.star?'★':'☆',()=>{x.star=!x.star;sync(x);show()});btn(row,'Editar',()=>openItems([x]))
+ btn(row,'Duplicar',()=>openItems([{...x,id:uid(),title:x.title+' (cópia)',metrics:null,done:false}]))
+ btn(row,'Excluir',async()=>{if(x.id===readCurrent().id||batchItems.some(a=>a.id===x.id))throw Error('Abra outro projeto e retire este da fila antes de excluir.');if(confirm('Excluir '+x.title+' e seu MP4 local?')){library=library.filter(a=>a.id!==x.id);queue=queue.filter(id=>id!==x.id);await io('mp4-'+x.id,null);await persist();show()}})
+ let details=el(row,'details');el(details,'summary','Roteiro e resultados');el(details,'small',x.story);el(details,'p','Visualizações · Retenção média (%) · Comentários')
+ let fields=['views','ret','comments'].map(k=>input(details,k,x.metrics?.[k]??'','number'))
+ btn(details,'Registrar publicação',()=>{if(fields.some(n=>!n.value||+n.value<0))throw Error('Preencha os três valores');x.metrics={views:+fields[0].value,ret:+fields[1].value,comments:+fields[2].value};sync(x);show()})
+ }
+ }
+ search.oninput=filter.onchange=sort.onchange=show;show()
+}
+function sync(x){for(let a of [current,...batchItems])if(a.id===x.id)Object.assign(a,{star:x.star,cat:x.cat,metrics:x.metrics});schedule();return io('studio',{library,bank,queue})}
+function photos(){
+ view.replaceChildren();let kind=select(view,['Geral','Homens jovens','Mulheres jovens','Pais','Mães','Avós','Casais','Animais','Paisagens','Outros']),file=input(view,'Fotos','','file');file.multiple=true;file.accept='image/*'
+ file.onchange=async()=>{for(let f of file.files){let u=URL.createObjectURL(f);try{bank.push({kind:kind.value,src:encode(await decode(u)),used:0})}finally{URL.revokeObjectURL(u)}}await persist();photos()}
+ btn(view,'Distribuir fotos na fila',async()=>{let pool=bank.filter(a=>kind.value==='Geral'||kind.value===a.kind);if(!pool.length||!batchItems.length)throw Error('Abra um lote e escolha uma categoria com fotos.');batchSave();for(let x of batchItems)if(!x.avatar){let a=pool.sort((a,b)=>a.used-b.used)[0];x.avatar=await decode(a.src);a.used=Date.now()+1}batchLoad(batchIndex);batchRender();await persist();hub.close()})
+ el(view,'p','Escolha a categoria antes de importar. A distribuição prioriza as fotos menos recentes e preserva as já escolhidas.')
+ for(let a of bank){let row=el(view,'article');el(row,'img').src=a.src;el(row,'b',' '+a.kind);btn(row,'Usar',async()=>{avatarSeq++;avatar=await decode(a.src);a.used=Date.now();await persist();batchRender();hub.close();draw()});btn(row,'Remover',async()=>{bank.splice(bank.indexOf(a),1);await persist();photos()})}
+}
+function winners(){return library.filter(x=>x.metrics).sort((a,b)=>b.metrics.ret-a.metrics.ret||b.metrics.views-a.metrics.views)}
+function analytics(){
+ view.replaceChildren();let rows=winners();el(view,'p','Informe os resultados na Biblioteca, em Roteiro e resultados. Médias simples por grupo. Amostras pequenas exigem cautela.')
+ let dim=select(view,['Categoria','Contato','Duração','Tema','Velocidade','Abertura','Final','Linguagem']),list=el(view,'div')
+ function calc(){list.replaceChildren();let groups=new Map()
+ for(let x of rows){let k=[x.cat||'Sem categoria',x.name,Math.round(x.duration/x.speed/5)*5+' s',x.theme,x.speed+'×',x.story.split('\n')[0],x.story.trim().split('\n').at(-1),/porra|caralho|merda|fod[ae]/i.test(x.story)?'Com palavrão':'Sem palavrão'][dim.selectedIndex];if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x)}
+ for(let [k,a] of groups){let mean=f=>Math.round(a.reduce((s,x)=>s+x.metrics[f],0)/a.length);el(list,'article',k+' · '+a.length+' vídeo(s) · '+mean('views')+' views · '+mean('ret')+'% retenção · '+mean('comments')+' comentários')}
+ }
+ dim.onchange=calc;calc()
+}
+function generator(){
+ view.replaceChildren();let top=winners(),x=readCurrent();el(view,'p','Planeje a seleção aqui e copie o pedido para o chat. A geração criativa acontece na conversa.')
+ let cat=select(view,['Diversificar',...cats]),count=input(view,'Quantidade',60,'number'),mode=select(view,['Novas histórias','Três aberturas A/B/C','Desenvolver mantendo 5 mensagens']),out=el(view,'textarea');out.style.height='245px'
+ function build(){let n=Math.max(1,Math.min(100,+count.value||1)),a=Math.floor(n*.5),b=Math.floor(n*.25),d=Math.round(n/12)
+ out.value=['Chat Studio V3 · '+cat.value,mode.selectedIndex===0?'Crie '+n+' opções separadas por tema, com título, sinopse, contato à esquerda, balão anterior e cinco mensagens exatas. '+(top.length?'Use '+a+' inspiradas nas melhores, '+b+' variações, '+(n-a-b-d)+' temas novos e '+d+' experimentais. Referências por retenção: '+top.slice(0,6).map(y=>[y.cat,y.title,y.metrics.ret+'%'].join(' ')).join(' / '):'Diversifique os temas e conflitos.'):mode.value+' para '+x.title+'\n'+x.story,
+ 'Dê nota editorial /100 por impacto, curiosidade, identificação, comentários e virada. Varie idade, vocabulário, pontuação, erros, emojis e ritmo. Conflito imediato, revelações progressivas, mudança de perspectiva e desfechos variados (humor, indignação, emoção, surpresa, dilema, realismo, inquietação, circular ou aberto). Evite fórmulas e pedidos de comentário. Preserve as cinco mensagens aprovadas e remetentes ao desenvolver. Use horários contextuais, 1080×1920, 1.65×, 75–83 s efetivos. Links #story e #batch a partir de 3 aprovadas. Marcadores após remetente: [PAUSA=0.8] [IMPACTO] [LENTO] [RAPIDO] [RESPOSTA=1] [REACAO=😂] [HORA=15:02] [DIA=Hoje] [APAGADA] [STATUS=online].',
+ 'Evite repetir premissas, ganchos e finais destes projetos:',...library.slice(-40).map(y=>y.title+' / '+y.story.split('\n')[0]+' / '+y.story.trim().split('\n').at(-1))].join('\n')}
+ cat.onchange=count.oninput=mode.onchange=build;build();btn(view,'Copiar pedido V3',async()=>{out.select();await navigator.clipboard.writeText(out.value);$('saved').textContent='Pedido copiado'})
+}
+for(let [label,f] of Object.entries({'Biblioteca':libraryView,'Fotos':photos,'Resultados':analytics,'Gerador V3':generator}))btn($('nav3'),label,f)
+$('openHub').onclick=async()=>{if(active||batchRunning||!ready)return;await persist();libraryView();hub.showModal()}
+$('storyGenerate').addEventListener('click',()=>{if(active)return;$('projectTitle').value=val('storyKind')+' · '+val('name');schedule()})
+;(async()=>{let data=await io('studio');if(data)({library,bank,queue}=data);ready=true;if(batchItems.length){batchRender();await persist()}else if($('status').textContent.includes('História importada'))schedule();else{last=val('script')+avatar?.src+chatImages.size+val('name');$('saved').textContent=library.length+' projetos locais · abra a biblioteca'}})().catch(e=>$('saved').textContent=e.message)
+$('voice').onchange=()=>{voiceFile=$('voice').files[0]||null;$('voiceInfo').textContent=voiceFile?.name||'';schedule()}
+$('removeVoice').onclick=()=>{voiceFile=null;$('voice').value='';$('voiceInfo').textContent='';schedule()}
+async function voiceTrack(seconds){
+ if(!voiceFile)return null
+ let context=new OfflineAudioContext(1,Math.ceil(seconds*48000),48000)
+ let source=context.createBufferSource();source.buffer=await context.decodeAudioData(await voiceFile.arrayBuffer());source.connect(context.destination);source.start(Math.max(0,+val('voiceStart')||0))
+ return (await context.startRendering()).getChannelData(0)
+}
+async function audioMux(mux,pcm){
+ if(!pcm)return
+ if(!window.AudioEncoder)throw Error('AAC indisponível. Use exportação convencional.')
+ let failure,enc=new AudioEncoder({output:(chunk,meta)=>mux.addAudioChunk(chunk,meta),error:e=>failure=e})
+ try{
+ enc.configure({codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:1,bitrate:96000})
+ for(let i=0;i<pcm.length;i+=1024){
+ if(failure)throw failure
+ let data=pcm.subarray(i,i+1024),sample=new AudioData({format:'f32',numberOfFrames:data.length,numberOfChannels:1,sampleRate:48000,timestamp:Math.round(i*1e6/48000),data})
+ enc.encode(sample);sample.close();if(enc.encodeQueueSize>60)await new Promise(ok=>setTimeout(ok,5))
+ }
+ await enc.flush();if(failure)throw failure
+ }finally{if(enc.state!=='closed')enc.close()}
+}
+async function playVoice(stream){
+ if(!voiceFile)return
+ let ctx=voiceAudio=new AudioContext(),source=ctx.createBufferSource()
+ await ctx.resume();source.buffer=await ctx.decodeAudioData(await voiceFile.arrayBuffer())
+ if(stream){let out=ctx.createMediaStreamDestination();source.connect(out);stream.addTrack(out.stream.getAudioTracks()[0])}else source.connect(ctx.destination)
+ source.start(ctx.currentTime+Math.max(0,+val('voiceStart')||0))
+}
+function recordExport(){let x=readCurrent();x.done=true;persist().then(batchRender)}
