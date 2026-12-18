@@ -13,7 +13,7 @@ async function io(key,v){let d=await db;return new Promise((ok,no)=>{let tx=d.tr
 const encoded=new WeakMap()
 function encode(im,limit=1920){if(!im)return null;if(!encoded.has(im)){let cv=document.createElement('canvas'),z=Math.min(1,limit/Math.max(im.width,im.height));cv.width=im.width*z;cv.height=im.height*z;cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);encoded.set(im,cv.toDataURL('image/webp',.95))}return encoded.get(im)}
 async function decode(src){if(!src)return null;let im=new Image();im.src=src;await im.decode();if(src.startsWith('data:'))encoded.set(im,src);return im}
-let library=[],bank=[],current={id:uid()},ready=false,queue=[],dirty=false
+let library=[],bank=[],current={id:uid(),...(importedAvatarHints||{})},ready=false,queue=[],dirty=false
 const videos=new Map()
 function readCurrent(){
  if(batchIndex>=0){batchSave();return batchItems[batchIndex]}
@@ -44,16 +44,19 @@ $('save3').onclick=async()=>{
  }catch(e){$('saved').textContent='Não foi possível salvar · '+e.message}
 }
 document.addEventListener('input',e=>{if(!hub.contains(e.target))schedule()})
+$('avatar').addEventListener('change',()=>{let x=batchIndex>=0?batchItems[batchIndex]:current;if(x){x.catalogAvatarId=null;x.avatarId=null}})
+$('clearAvatar').addEventListener('click',()=>{let x=batchIndex>=0?batchItems[batchIndex]:current;if(x){x.catalogAvatarId=null;x.avatarId=null;schedule()}})
 async function openItems(items,isQueue=false){
  if(!items.length)return
  if(dirty&&!confirm('Trocar de projeto sem salvar as alterações?'))return
  videos.clear();batchItems=await Promise.all(items.map(unpack));batchLoad(0);$('batchPanel').hidden=!isQueue
  if(!isQueue){current=batchItems[0];batchItems=[];batchIndex=-1}else batchRender()
- $('report').textContent='';hub.close();dirty=false;$('saved').textContent='Salvamento manual'
+ $('report').textContent='';hub.close();dirty=false;$('saved').textContent='Salvamento manual';if(isAutoPhoto())await autoAssignPhotos(false)
 }
 window.manageRow=(row,x,i)=>{
  btn(row,'Duplicar',()=>{batchSave();batchItems.splice(i+1,0,{...x,id:uid(),title:x.title+' (cópia)',done:false,metrics:null});if(batchIndex>i)batchIndex++;batchRender();schedule()})
  btn(row,'Retirar',()=>{batchSave();videos.delete(x.id);if(batchItems.length===1){current=x;batchIndex=-1;batchItems=[];queue=[];$('batchPanel').hidden=true}else{batchItems.splice(i,1);batchLoad(Math.max(0,batchIndex-(i<=batchIndex?1:0)))}batchRender();schedule()})
+ btn(row,'Trocar foto',async()=>{if(!avatarCatalog.length){photos();hub.showModal();return}batchSave();batchLoad(i);await autoAssignPhotos(true);batchRender()});
  if(x.done)btn(row,'Refazer',()=>{x.done=false;videos.delete(x.id);batchRender();schedule()})
 }
 function normalized(s){return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/^[^:\n]+:|\[.*?\]/gm,'').match(/[a-z0-9]{3,}/g)||[]}
@@ -136,13 +139,13 @@ function libraryView(){
 }
 function sync(x){x.updated=Date.now();for(let a of [current,...batchItems])if(a.id===x.id)Object.assign(a,{star:x.star,cat:x.cat,metrics:x.metrics});schedule();return storeStudio()}
 function photos(){
- view.replaceChildren();let kind=select(view,['Geral','Homens jovens','Mulheres jovens','Pais','Mães','Avós','Casais','Animais','Paisagens','Outros']),file=input(view,'Fotos','','file');file.multiple=true;file.accept='image/*'
+ view.replaceChildren();renderCatalogPanel(view);let kind=select(view,['Geral','Homens jovens','Mulheres jovens','Pais','Mães','Avós','Casais','Animais','Paisagens','Outros']),file=input(view,'Fotos','','file');file.multiple=true;file.accept='image/*'
  file.onchange=async()=>{for(let f of file.files){let u=URL.createObjectURL(f);try{bank.push({kind:kind.value,src:encode(await decode(u),400),used:0})}finally{URL.revokeObjectURL(u)}}await storeStudio();photos()}
  btn(view,'Distribuir fotos na fila',async()=>{let pool=bank.filter(a=>kind.value==='Geral'||kind.value===a.kind);if(!pool.length||!batchItems.length)throw Error('Abra um lote e escolha uma categoria com fotos.');batchSave();let stamp=Date.now();for(let x of batchItems)if(!x.avatar&&x.requireAvatar){
  let category=/avó|avô|vó |vô /i.test(x.name)?'Avós':/mãe|mamãe/i.test(x.name)?'Mães':/pai|papai/i.test(x.name)?'Pais':null
  let preferred=pool.filter(a=>a.kind===category),a=(preferred.length?preferred:pool).sort((a,b)=>a.used-b.used)[0];x.avatar=await decode(a.src);a.used=++stamp}batchLoad(batchIndex);batchRender();await storeStudio();hub.close()})
  el(view,'p','Escolha a categoria antes de importar. A distribuição prioriza as fotos menos recentes e preserva as já escolhidas.')
- for(let a of bank){let row=el(view,'article');el(row,'img').src=a.src;el(row,'b',' '+a.kind);btn(row,'Usar',async()=>{avatarSeq++;avatar=await decode(a.src);a.used=Date.now();await storeStudio();batchRender();hub.close();draw()});btn(row,'Remover',async()=>{bank.splice(bank.indexOf(a),1);await storeStudio();photos()})}
+ for(let a of bank){let row=el(view,'article');el(row,'img').src=a.src;el(row,'b',' '+a.kind);btn(row,'Usar',async()=>{avatarSeq++;avatar=await decode(a.src);let x=batchIndex>=0?batchItems[batchIndex]:current;x.catalogAvatarId=null;x.avatarId=null;a.used=Date.now();await storeStudio();batchRender();hub.close();draw()});btn(row,'Remover',async()=>{bank.splice(bank.indexOf(a),1);await storeStudio();photos()})}
 }
 function winners(){return library.filter(x=>x.metrics).sort((a,b)=>b.metrics.ret-a.metrics.ret||b.metrics.views-a.metrics.views)}
 function analytics(){
@@ -159,14 +162,18 @@ function generator(){
  let cat=select(view,['Diversificar',...cats]),count=input(view,'Quantidade',60,'number'),mode=select(view,['Novas histórias','Três aberturas A/B/C','Desenvolver mantendo 5 mensagens']),out=el(view,'textarea');out.style.height='245px'
  function build(){let n=Math.max(1,Math.min(100,+count.value||1)),a=Math.floor(n*.5),b=Math.floor(n*.25),d=Math.round(n/12)
  out.value=['Chat Studio V3 · '+cat.value,mode.selectedIndex===0?'Crie '+n+' opções separadas por tema, com título, sinopse, contato à esquerda, balão anterior e cinco mensagens exatas. '+(top.length?'Use '+a+' inspiradas nas melhores, '+b+' variações, '+(n-a-b-d)+' temas novos e '+d+' experimentais. Referências por retenção: '+top.slice(0,6).map(y=>[y.cat,y.title,y.metrics.ret+'%'].join(' ')).join(' / '):'Diversifique os temas e conflitos.'):mode.value+' para '+x.title+'\n'+x.story,
- 'Dê nota editorial /100 por impacto, curiosidade, identificação, comentários e virada. Varie idade, vocabulário, pontuação, erros, emojis e ritmo. Conflito imediato, revelações progressivas, mudança de perspectiva e desfechos variados (humor, indignação, emoção, surpresa, dilema, realismo, inquietação, circular ou aberto). Evite fórmulas e pedidos de comentário. Preserve as cinco mensagens aprovadas e remetentes ao desenvolver. Use horários contextuais, 1080×1920, 1.65×, 75–83 s efetivos. Links #story e #batch a partir de 3 aprovadas. Marcadores após remetente: [PAUSA=0.8] [IMPACTO] [LENTO] [RAPIDO] [RESPOSTA=1] [REACAO=😂] [HORA=15:02] [DIA=Hoje] [APAGADA] [STATUS=online].',
+ 'Dê nota editorial /100 por impacto, curiosidade, identificação, comentários e virada. Varie idade, vocabulário, pontuação, erros, emojis e ritmo. Conflito imediato, revelações progressivas, mudança de perspectiva e desfechos variados (humor, indignação, emoção, surpresa, dilema, realismo, inquietação, circular ou aberto). Evite fórmulas e pedidos de comentário. Preserve as cinco mensagens aprovadas e remetentes ao desenvolver. Use horários contextuais, 1080×1920, 1.65×, 75–83 s efetivos. Links #story e #batch para 3 ou mais histórias. Inclua avatarProfile explícito conforme o contato fictício à esquerda (pai, mãe, irmã, irmão, tia, tio, avó mulher, avó homem, amiga, amigo, namorada, namorado, esposa, marido, chefe, saúde, motorista, manicure, restaurante, empresa, desconhecido, mulher jovem, mulher adulta, homem jovem, homem adulto etc.). Não atribua profissão real à pessoa retratada. O site selecionará fotos do catálogo local. Marcadores após remetente: [PAUSA=0.8] [IMPACTO] [LENTO] [RAPIDO] [RESPOSTA=1] [REACAO=😂] [HORA=15:02] [DIA=Hoje] [APAGADA] [STATUS=online].',
  'Evite repetir premissas, ganchos e finais destes projetos:',...library.slice(-40).map(y=>y.title+' / '+y.story.split('\n')[0]+' / '+y.story.trim().split('\n').at(-1))].join('\n')}
  cat.onchange=count.oninput=mode.onchange=build;build();btn(view,'Copiar pedido V3',async()=>{out.select();await navigator.clipboard.writeText(out.value);$('saved').textContent='Pedido copiado'})
 }
 for(let [label,f] of Object.entries({'Biblioteca':libraryView,'Fotos':photos,'Resultados':analytics,'Gerador V3':generator}))btn($('nav3'),label,f)
 $('openHub').onclick=async()=>{if(active||batchRunning||!ready)return;libraryView();hub.showModal()}
 $('storyGenerate').addEventListener('click',()=>{if(active)return;$('projectTitle').value=val('storyKind')+' · '+val('name');schedule()})
-;(async()=>{let data=await io('studio');if(data)({library,bank,queue}=data);rememberLocal();ready=true;if(batchItems.length)batchRender();$('saved').textContent='Salvamento manual · '+library.length+' projetos locais'})().catch(e=>$('saved').textContent=e.message)
+$('autoPhoto').onchange=()=>{try{localStorage.setItem('chat-avatar-auto-v1',isAutoPhoto()?'1':'0')}catch{}catalogStatus();if(isAutoPhoto())autoAssignPhotos(false)}
+$('batchAutoPhotos').onclick=()=>{if(!ready||active||batchRunning)return;if(!avatarCatalog.length){photos();hub.showModal();return}autoAssignPhotos(false)}
+$('autoCurrentPhoto').onclick=()=>{if(!ready||active||batchRunning)return;if(!avatarCatalog.length){photos();hub.showModal();return}autoAssignPhotos(true)}
+$('openAvatarCatalog').onclick=()=>{if(!ready||active||batchRunning)return;photos();hub.showModal()}
+;(async()=>{let data=await io('studio');if(data)({library,bank,queue}=data);rememberLocal();await loadAvatarCatalog();ready=true;if(batchItems.length)batchRender();$('saved').textContent='Salvamento manual · '+library.length+' projetos locais';if(isAutoPhoto()&&(batchItems.length||importedAvatarHints))await autoAssignPhotos(false)})().catch(e=>{$('saved').textContent=e.message;ready=true})
 $('voice').onchange=()=>{voiceFile=$('voice').files[0]||null;$('voiceInfo').textContent=voiceFile?.name||'';schedule()}
 $('removeVoice').onclick=()=>{voiceFile=null;$('voice').value='';$('voiceInfo').textContent='';schedule()}
 async function voiceTrack(seconds){
@@ -222,3 +229,4 @@ async function storeStudio(){
 }
 
 if(!window.showSaveFilePicker)$('diskLabel').hidden=true
+
