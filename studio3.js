@@ -13,7 +13,7 @@ async function io(key,v){let d=await db;return new Promise((ok,no)=>{let tx=d.tr
 const encoded=new WeakMap()
 function encode(im,limit=1920){if(!im)return null;if(!encoded.has(im)){let cv=document.createElement('canvas'),z=Math.min(1,limit/Math.max(im.width,im.height));cv.width=im.width*z;cv.height=im.height*z;cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);encoded.set(im,cv.toDataURL('image/webp',.95))}return encoded.get(im)}
 async function decode(src){if(!src)return null;let im=new Image();im.src=src;await im.decode();if(src.startsWith('data:'))encoded.set(im,src);return im}
-let library=[],bank=[],current={id:uid(),...(importedAvatarHints||{})},ready=false,queue=[],dirty=false
+let musicBank=[],musicReady=false;let library=[],bank=[],current={id:uid(),...(importedAvatarHints||{})},ready=false,queue=[],dirty=false
 const videos=new Map()
 function readCurrent(){
  if(batchIndex>=0){batchSave();return batchItems[batchIndex]}
@@ -21,11 +21,11 @@ function readCurrent(){
 }
 function pack(x){
  x.id||=uid();let obj={...x,avatar:encode(x.avatar,400),pics:(x.pics||[]).map(([k,v])=>[k,encode(v)])}
- let old=library.find(a=>a.id===x.id)
+ if(obj.musicId)obj.voice=null;let old=library.find(a=>a.id===x.id)
  if(old&&['story','avatar','duration','speed','presence','theme','prior','layout','name','pics'].some(k=>JSON.stringify(old[k])!==JSON.stringify(obj[k]))){obj.done=x.done=false;obj.zipped=x.zipped=false}
  return {...obj,updated:Date.now()}
 }
-async function unpack(x){return {...x,avatar:await decode(x.avatar),pics:await Promise.all((x.pics||[]).map(async([k,v])=>[k,await decode(v)]))}}
+async function unpack(x){return {...x,voice:musicBank.find(a=>a.id===x.musicId)?.file||x.voice,avatar:await decode(x.avatar),pics:await Promise.all((x.pics||[]).map(async([k,v])=>[k,await decode(v)]))}}
 function schedule(){
  if(!ready||active||batchRunning)return
  dirty=true;$('saved').textContent='Alterações em memória · salve para manter'
@@ -166,20 +166,20 @@ function generator(){
  'Evite repetir premissas, ganchos e finais destes projetos:',...library.slice(-40).map(y=>y.title+' / '+y.story.split('\n')[0]+' / '+y.story.trim().split('\n').at(-1))].join('\n')}
  cat.onchange=count.oninput=mode.onchange=build;build();btn(view,'Copiar pedido V3',async()=>{out.select();await navigator.clipboard.writeText(out.value);$('saved').textContent='Pedido copiado'})
 }
-for(let [label,f] of Object.entries({'Biblioteca':libraryView,'Fotos':photos,'Resultados':analytics,'Gerador V3':generator}))btn($('nav3'),label,f)
+for(let [label,f] of Object.entries({'Biblioteca':libraryView,'Fotos':photos,'Músicas':musicPanel,'Resultados':analytics,'Gerador V3':generator}))btn($('nav3'),label,f)
 $('openHub').onclick=async()=>{if(active||batchRunning||!ready)return;libraryView();hub.showModal()}
 $('storyGenerate').addEventListener('click',()=>{if(active)return;$('projectTitle').value=val('storyKind')+' · '+val('name');schedule()})
 $('autoPhoto').onchange=()=>{try{localStorage.setItem('chat-avatar-auto-v1',isAutoPhoto()?'1':'0')}catch{}catalogStatus();if(isAutoPhoto())autoAssignPhotos(false)}
 $('batchAutoPhotos').onclick=()=>{if(!ready||active||batchRunning)return;if(!avatarCatalog.length){photos();hub.showModal();return}autoAssignPhotos(false)}
 $('autoCurrentPhoto').onclick=()=>{if(!ready||active||batchRunning)return;if(!avatarCatalog.length){photos();hub.showModal();return}autoAssignPhotos(true)}
 $('openAvatarCatalog').onclick=()=>{if(!ready||active||batchRunning)return;photos();hub.showModal()}
-;(async()=>{let data=await io('studio');if(data)({library,bank,queue}=data);rememberLocal();await loadAvatarCatalog();ready=true;if(batchItems.length)batchRender();$('saved').textContent='Salvamento manual · '+library.length+' projetos locais';if(isAutoPhoto()&&(batchItems.length||importedAvatarHints))await autoAssignPhotos(false)})().catch(e=>{$('saved').textContent=e.message;ready=true})
-$('voice').onchange=()=>{voiceFile=$('voice').files[0]||null;$('voiceInfo').textContent=voiceFile?.name||'';schedule()}
-$('removeVoice').onclick=()=>{voiceFile=null;$('voice').value='';$('voiceInfo').textContent='';schedule()}
+;(async()=>{let data=await io('studio');if(data)({library,bank,queue}=data);rememberLocal();await loadAvatarCatalog();await loadMusicBank();ready=true;if(batchItems.length)batchRender();$('saved').textContent='Salvamento manual · '+library.length+' projetos locais';if(isAutoPhoto()&&(batchItems.length||importedAvatarHints))await autoAssignPhotos(false);if(batchItems.length||importedAvatarHints)assignMusic(false)})().catch(e=>{$('saved').textContent=e.message;ready=true})
+$('voice').onchange=()=>{musicItem().musicId=null;musicItem().musicOff=true;voiceFile=$('voice').files[0]||null;$('voiceInfo').textContent=voiceFile?.name||'';schedule()}
+$('removeVoice').onclick=()=>{musicItem().musicId=null;musicItem().musicOff=true;voiceFile=null;$('voice').value='';$('voiceInfo').textContent='';schedule()}
 async function voiceTrack(seconds){
  if(!voiceFile)return null
  let context=new OfflineAudioContext(1,Math.ceil(seconds*48000),48000)
- let source=context.createBufferSource();source.buffer=await context.decodeAudioData(await voiceFile.arrayBuffer());source.connect(context.destination);source.start(Math.max(0,+val('voiceStart')||0))
+ let source=context.createBufferSource();source.buffer=await context.decodeAudioData(await voiceFile.arrayBuffer());connectMusic(source,context,context.destination,seconds);source.start(Math.max(0,+val('voiceStart')||0))
  return (await context.startRendering()).getChannelData(0)
 }
 async function audioMux(mux,pcm){
@@ -200,7 +200,7 @@ async function playVoice(stream){
  if(!voiceFile)return
  let ctx=voiceAudio=new AudioContext(),source=ctx.createBufferSource()
  await ctx.resume();source.buffer=await ctx.decodeAudioData(await voiceFile.arrayBuffer())
- if(stream){let out=ctx.createMediaStreamDestination();source.connect(out);stream.addTrack(out.stream.getAudioTracks()[0])}else source.connect(ctx.destination)
+ if(stream){let out=ctx.createMediaStreamDestination();connectMusic(source,ctx,out,effectiveSeconds());stream.addTrack(out.stream.getAudioTracks()[0])}else connectMusic(source,ctx,ctx.destination,effectiveSeconds())
  source.start(ctx.currentTime+Math.max(0,+val('voiceStart')||0))
 }
 function recordExport(){let x=readCurrent();x.done=true;x.zipped=false;batchRender()}
@@ -230,3 +230,11 @@ async function storeStudio(){
 
 if(!window.showSaveFilePicker)$('diskLabel').hidden=true
 
+
+function musicItem(){return batchIndex>=0?batchItems[batchIndex]:current}
+function musicCategory(t){t=String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();return /mister|terror|suspense|sobrenatural|tensao|indignacao|traicao|segredo/.test(t)?'misteriosa':/emoc|triste|romance|saudade|comov/.test(t)?'emocional':/engrac|humor|comedia|absurd/.test(t)?'engracada':''}
+function pickMusic(x){let cat=musicCategory(x.musicCategory||x.cat)||musicCategory(x.title)||'misteriosa';let pool=musicBank.filter(a=>a.cat===cat);return pool[Math.floor(Math.random()*pool.length)]}
+function assignMusic(force=false){if(!musicReady||active||batchRunning)return;let items=batchIndex>=0?batchItems:[current];if(batchIndex>=0)batchSave();for(let x of items){if(!force&&(x.voice||x.musicId||x.musicOff))continue;let a=pickMusic(x);if(a){x.musicId=a.id;x.voice=a.file;x.musicOff=false;x.done=false;x.zipped=false}}if(batchIndex>=0){batchLoad(batchIndex);batchRender()}else{voiceFile=current.voice||voiceFile;$('voiceInfo').textContent=voiceFile?.name||''}schedule()}
+function connectMusic(source,ctx,dest,seconds){let x=musicItem();if(!x.musicId){source.connect(dest);return}source.loop=true;let g=ctx.createGain(),v=Math.max(0,Math.min(1,Number(x.musicVolume??.65))),start=ctx.currentTime+Math.max(0,+val('voiceStart')||0),end=ctx.currentTime+seconds;g.gain.setValueAtTime(v,start);if(end>start+1){g.gain.setValueAtTime(v,end-.7);g.gain.linearRampToValueAtTime(0,end)}source.connect(g);g.connect(dest)}
+async function loadMusicBank(){musicBank=await io('music-bank-v1')||[];musicReady=true;let b=document.createElement('button');b.textContent='Banco de músicas';$('openAvatarCatalog').after(b);b.onclick=()=>{if(!active&&!batchRunning){musicPanel();hub.showModal()}}}
+function musicPanel(){view.replaceChildren();el(view,'p',musicBank.length+' trilhas locais · importe o ZIP uma vez.');let f=input(view,'Importar ZIP ou áudios','','file');f.accept='.zip,audio/*,.mp3,.m4a,.wav';f.multiple=true;let status=el(view,'p');f.onchange=async()=>{try{let files=[];for(let a of f.files){if(a.name.toLowerCase().endsWith('.zip')){let {default:JSZip}=await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');let z=await JSZip.loadAsync(a);for(let e of Object.values(z.files)){if(!e.dir&&/\.(mp3|m4a|wav|aac|ogg)$/i.test(e.name)){let name=e.name.split('/').pop();files.push(new File([await e.async('uint8array')],name,{type:'audio/'+(name.endsWith('.mp3')?'mpeg':name.endsWith('.m4a')?'mp4':name.split('.').pop())}))}}}else files.push(a)}for(let a of files){let cat=musicCategory(a.name);if(cat&&!musicBank.some(x=>x.id===a.name))musicBank.push({id:a.name,cat,file:a})}await io('music-bank-v1',musicBank);assignMusic(false);musicPanel()}catch(e){status.textContent=e.message}};btn(view,'Preencher trilhas do lote',()=>{assignMusic(false);hub.close()});let x=musicItem();let vol=input(view,'Volume (0 a 100)',Math.round((x.musicVolume??.65)*100),'number');vol.min=0;vol.max=100;vol.onchange=()=>{x.musicVolume=Math.max(0,Math.min(100,+vol.value))/100;x.done=false;schedule()};for(let a of musicBank){let row=el(view,'article');el(row,'b',a.file.name+' · '+a.cat);btn(row,'Usar nesta história',()=>{x.musicId=a.id;x.musicOff=false;x.voice=voiceFile=a.file;x.done=false;$('voiceInfo').textContent=a.file.name;schedule();hub.close()})}}
